@@ -463,14 +463,13 @@ function horror(g){
  <div class="flicker" style="${hi?'':'animation:none;opacity:0'}"></div><div class="gshadow"></div><div class="vig"></div><div class="lit"></div>`;
  const bgEl=root.querySelector('.bgimg'),shd=root.querySelector('.gshadow'),vig=root.querySelector('.vig'),lit=root.querySelector('.lit');
  const gh=document.createElement('div');gh.className='actor gsprite';gh.style.width=(hi?30:25)+'vh';gh.style.aspectRatio=art.w+'/'+art.h;
- gh.innerHTML='<i></i><i></i>';root.insertBefore(gh,vig);
- const L=[...gh.children];L.forEach(l=>{l.style.backgroundImage=`url(${art.src})`});
- const FADE=hi?.32:.18;L.forEach(l=>l.style.transition=`opacity ${FADE}s ease`);
- let cur=-1,front=0;
- function show(f){if(f===cur)return;cur=f;const nl=L[1-front],ol=L[front];
-  nl.style.backgroundPosition=`${(f%4)*100/3}% ${Math.floor(f/4)*100/3}%`;nl.style.zIndex=2;ol.style.zIndex=1;
-  nl.style.transition='none';nl.style.opacity=0;void nl.offsetWidth;nl.style.transition=`opacity ${FADE}s ease`;nl.style.opacity=1;
-  setTimeout(()=>{if(L[front]!==ol)ol.style.opacity=0},FADE*1000);front=1-front}
+ /* 한 장씩 캔버스에 정확히 잘라 그림: 프레임이 겹치거나 옆 칸이 비치지 않고 바로 다음 그림으로 바뀜 */
+ const cv=document.createElement('canvas');cv.width=art.w;cv.height=art.h;cv.style.cssText='position:absolute;inset:0;width:100%;height:100%';
+ gh.appendChild(cv);root.insertBefore(gh,vig);const c2=cv.getContext('2d');
+ const sheet=new Image();let ready=false,cur=-1,pend=-1;
+ function draw(f){c2.clearRect(0,0,art.w,art.h);c2.drawImage(sheet,(f%4)*art.w,Math.floor(f/4)*art.h,art.w,art.h,0,0,art.w,art.h)}
+ sheet.onload=()=>{ready=true;if(pend>=0)draw(pend)};sheet.src=art.src;
+ function show(f){if(f===cur)return;cur=f;if(ready)draw(f);else pend=f}
  /* 동작 정의: [프레임, 길이(초)] */
  const A=hi?{
    idle:[[0,.6],[1,.7],[2,.7],[1,.6]], look:[[3,.7],[4,1],[7,.8]],
@@ -550,6 +549,12 @@ function crowd(layer,{max,make,speed,lo,hi,base,hop,onNew,face=true}){
  };
 }
 
+/* 시끄러워지면 화면에 가까운(앞쪽) 친구부터 차례로 놀라 도망. 소리가 클수록 다음 친구가 더 빨리 놀람 */
+function fleeOrder(list,depth,s,dt,st){
+ if(s.over&&!st.on){st.on=true;st.t=0;[...list].sort((p,q)=>depth(q)-depth(p)).forEach((a,k)=>a.fleeAt=k)}
+ if(!s.over){st.on=false;st.t=0}
+ if(st.on)st.t+=dt*(1+1.6*s.loud)/.35;
+}
 /* 공용: 두 겹 레이어로 프레임을 바꾸는 스프라이트 (fade>0이면 부드럽게 교차) */
 function spriteLayers(host,src,cols,rows,fade){
  host.innerHTML='<i></i><i></i>';const L=[...host.children];
@@ -571,7 +576,7 @@ const SP=[
 function safari(g){
  const hi=g==='high',ART=SAFARI_ART;
  root.innerHTML=`<div class="bgimg" style="background-image:url(${ART.bg});${hi?'filter:sepia(.3) saturate(1.15) hue-rotate(-14deg) brightness(.93)':''}"></div>${hi?'<div class="tint"></div>':''}<div class="layer" style="position:absolute;inset:0"></div>`;
- const layer=root.querySelector('.layer'),L=[];let party=false;
+ const layer=root.querySelector('.layer'),L=[],FO={t:0,on:false};let party=false;
  function add(i,announce){
   const sp=SP[i%4],w=document.createElement('div');w.className='sa';
   w.style.height=(20*sp.h)+'vh';w.style.aspectRatio=ART.cw+'/'+ART.ch;w.style.transformOrigin=`50% ${ART.ay}%`;
@@ -587,9 +592,10 @@ function safari(g){
    const want=Math.min(12,1+Math.floor(s.progress*12));
    while(L.length<want)add(L.length,L.length>0);
    while(L.length>want)L.pop().w.remove();
+   fleeOrder(L,a=>a.y,s,dt,FO);
    for(const a of L){
     const ds=.72+a.y*.55,sp=a.sp;let bob=0,face=a.dir,f=sp.walk[0];
-    if(s.over&&!party&&(a.st==='roam'||a.st==='pause')){a.st='startle';a.tau=0;a.dir=a.x<50?-1:1}
+    if(s.over&&FO.t>=(a.fleeAt??0)&&!party&&(a.st==='roam'||a.st==='pause')){a.st='startle';a.tau=0;a.dir=a.x<50?-1:1}
     if(a.st==='startle'){a.tau+=dt;f=sp.startle;bob=Math.sin(Math.min(1,a.tau/.4)*Math.PI)*16;if(a.tau>.5){a.st='flee';a.ft=0}}
     else if(a.st==='flee'){a.x+=a.dir*24*ds*dt;f=cyc(a,sp.run,13,dt);if(sp.stat)bob=Math.abs(Math.sin(a.ft*Math.PI))*10;
      if(a.x<-15||a.x>115){a.st='gone';a.w.style.display='none';a.wait=0;a.dl=rand(.4,2.4)}}
@@ -659,7 +665,7 @@ function mongle(g){
  const WALK={T:.95,L:20,duty:.62,lift:4.2},RUN={T:.36,L:36,duty:.42,lift:9};
  const LEG=19,RX=30,RY=27,CY=-44;
  function bpath(a0,a1,k,ph,closed){let d='';const n=40;for(let i=0;i<=n;i++){const th=a0+(a1-a0)*i/n,w=k*(1+.022*Math.sin(2*th+ph)+.01*Math.sin(5*th+ph*2));let x=Math.cos(th)*RX*w,y=Math.sin(th)*RY*w;if(y>0)y*=.82;d+=(i?'L':'M')+F(x)+' '+F(CY+y)}return d+(closed?'Z':'')}
- const B=[];let hearts=[],party=false,T=0;
+ const B=[],FO={t:0,on:false};let hearts=[],party=false,T=0;
  function add(i,announce){
   const ph=sr(0,6),acc=ACC[i%ACC.length],kind=KIND[i%KIND.length],depth=sr(),size=sr(.88,1.12);
   const o=mk('g',{});const sh=mk('ellipse',{rx:22,ry:3.6,fill:INKC,opacity:.09},o);
@@ -693,7 +699,7 @@ function mongle(g){
   b.mouth.setAttribute('opacity',mode==='open'?0:1);b.mouthO.setAttribute('opacity',mode==='open'?1:0);b.ex.setAttribute('opacity',mode==='open'?1:0)}
  function step(b,dt,s){
   let jy=0,sx=1,sy=1;
-  if(s.over&&!party&&b.st==='roam'){b.st='startle';b.tau=0;b.go=0;b.goT=0;face(b,'open');b.pv+=b.dir*3}
+  if(s.over&&FO.t>=(b.fleeAt??0)&&!party&&b.st==='roam'){b.st='startle';b.tau=0;b.go=0;b.goT=0;face(b,'open');b.pv+=b.dir*3}
   if(b.st==='startle'){b.tau+=dt;const u=b.tau;
    if(u<.12){sy=1-.15*u/.12;sx=1+.1*u/.12}
    else if(u<.55){if(!b.turned){b.turned=1;b.dir=b.x<800?-1:1}const q=(u-.12)/.43;jy=-34*4*q*(1-q);sy=1.1;sx=.94}
@@ -743,6 +749,7 @@ function mongle(g){
    const want=Math.min(15,1+Math.floor(s.progress*15));
    while(B.length<want)add(B.length,B.length>0);
    while(B.length>want)B.pop().o.remove();
+   fleeOrder(B,b=>b.depth,s,dt,FO);
    for(const b of B)step(b,dt,s);
    hearts=hearts.filter(h=>{h.t+=dt;h.y-=dt*h.v;h.x+=Math.sin(h.t*2+h.p)*.4;h.n.setAttribute('transform',`translate(${F(h.x)} ${F(h.y)}) scale(${F(h.s)}) rotate(${F(Math.sin(h.t*1.5+h.p)*12)})`);h.n.setAttribute('opacity',F(Math.max(0,1-h.t/4)));if(h.t>4){h.n.remove();return false}return true});
   },
